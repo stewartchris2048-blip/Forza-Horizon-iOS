@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       build_gpu:
-        description: Also compile the FH1 graphics plugin after the runtime
+        description: Also compile the FH1 graphics plugin, Vulkan loader and MoltenVK
         type: boolean
-        default: false
+        default: true
       clean_cache:
         description: Ignore previous compiler cache for this run
         type: boolean
@@ -151,11 +151,53 @@ jobs:
           set -euo pipefail
           cmake --build out/build/ios-runtime-poc --target rexruntime --parallel 3 2>&1 | tee ios-logs/runtime.txt
       - name: Compile FH1 graphics plugin
-        if: ${{ inputs.build_gpu }}
+        if: ${{ github.event_name == 'push' || inputs.build_gpu }}
         shell: bash
         run: |
           set -euo pipefail
           cmake --build out/build/ios-runtime-poc --target rexgpu-fh1 --parallel 3 2>&1 | tee ios-logs/gpu.txt
+      - name: Compile Vulkan loader
+        if: ${{ github.event_name == 'push' || inputs.build_gpu }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build out/build/ios-runtime-poc --target vulkan --parallel 3 2>&1 | tee ios-logs/vulkan-loader.txt
+      - name: Compile MoltenVK
+        if: ${{ github.event_name == 'push' || inputs.build_gpu }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build out/build/ios-runtime-poc --target MoltenVK --parallel 3 2>&1 | tee ios-logs/moltenvk.txt
+      - name: Verify and stage iOS libraries
+        if: ${{ github.event_name == 'push' || inputs.build_gpu }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios-libraries
+          {
+            root=out/build/ios-runtime-poc
+            for pattern in 'librexruntime.dylib' 'librexgpu-fh1.dylib' 'libvulkan*.dylib' 'libMoltenVK*.dylib'; do
+              f="$(find "$root" -type f -name "$pattern" -print -quit)"
+              if [ -z "$f" ]; then
+                echo "Missing library: $pattern"
+                exit 1
+              fi
+              file "$f"
+              xcrun lipo -verify_arch arm64 "$f"
+              build_info="$(xcrun vtool -show-build "$f")"
+              printf '%s\n' "$build_info"
+              printf '%s\n' "$build_info" | grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)'
+              xcrun otool -L "$f"
+              cp "$f" ios-libraries/
+            done
+          } 2>&1 | tee ios-logs/library-validation.txt
+      - name: Upload compiled iOS libraries (not an IPA)
+        if: ${{ success() && (github.event_name == 'push' || inputs.build_gpu) }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64-runtime-and-graphics
+          path: ios-libraries/
+          if-no-files-found: error
       - name: Cache statistics
         if: ${{ always() && steps.tools.outcome == 'success' }}
         run: ccache -s | tee ios-logs/ccache.txt
