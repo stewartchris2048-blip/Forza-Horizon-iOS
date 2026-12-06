@@ -84,6 +84,47 @@ jobs:
               raise SystemExit("MoltenVK patch context changed; inspect the pinned revision")
           p.write_text(s.replace(old, new).replace(old_links, "\t${MVK_PLATFORM_LIBRARIES}"))
           PY
+      - name: Adapt Darwin memory queries for iOS
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("thirdparty/shiftglue-sdk/src/core/memory_posix.cpp")
+          s = p.read_text()
+          old = "#include <mach/mach_vm.h>"
+          new = """#include <TargetConditionals.h>
+          #if TARGET_OS_IPHONE
+          #include <mach/vm_map.h>
+          #else
+          #include <mach/mach_vm.h>
+          #endif"""
+          if s.count(old) != 1:
+              raise SystemExit("Memory include patch context changed")
+          s = s.replace(old, new)
+          old = "  mach_vm_address_t address = reinterpret_cast<mach_vm_address_t>(base_address);\n  mach_vm_size_t region_size = 0;"
+          new = """#if TARGET_OS_IPHONE
+            using RegionAddress = vm_address_t;
+            using RegionSize = vm_size_t;
+          #else
+            using RegionAddress = mach_vm_address_t;
+            using RegionSize = mach_vm_size_t;
+          #endif
+            RegionAddress address = reinterpret_cast<RegionAddress>(base_address);
+            RegionSize region_size = 0;"""
+          if s.count(old) != 1:
+              raise SystemExit("Memory address patch context changed")
+          s = s.replace(old, new)
+          old = "      mach_vm_region(mach_task_self(), &address, &region_size, VM_REGION_BASIC_INFO_64,"
+          new = """#if TARGET_OS_IPHONE
+                vm_region_64(mach_task_self(), &address, &region_size, VM_REGION_BASIC_INFO_64,
+          #else
+                mach_vm_region(mach_task_self(), &address, &region_size, VM_REGION_BASIC_INFO_64,
+          #endif"""
+          if s.count(old) != 1:
+              raise SystemExit("Memory query patch context changed")
+          s = s.replace(old, new).replace("reinterpret_cast<mach_vm_address_t>(base_address)", "reinterpret_cast<RegionAddress>(base_address)")
+          p.write_text(s)
+          PY
       - name: Configure iPhoneOS runtime (no game files)
         shell: bash
         run: |
