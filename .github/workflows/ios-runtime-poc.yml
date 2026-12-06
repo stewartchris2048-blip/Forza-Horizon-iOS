@@ -1,0 +1,106 @@
+name: iOS Runtime PoC
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_gpu:
+        description: Also compile the FH1 graphics plugin after the runtime
+        type: boolean
+        default: false
+      clean_cache:
+        description: Ignore previous compiler cache for this run
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-runtime-poc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  runtime:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build tools and capture environment
+        id: tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios-logs
+          brew install ninja ccache
+          {
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcrun --sdk iphoneos --find clang
+            xcrun --sdk iphoneos clang --version
+            cmake --version
+            ninja --version
+            git submodule status --recursive
+          } | tee ios-logs/environment.txt
+          echo "fingerprint=$( { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; git -C thirdparty/shiftglue-sdk rev-parse HEAD; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore compiler cache
+        if: ${{ !inputs.clean_cache }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ios-arm64-v1-${{ steps.tools.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-arm64-v1-${{ steps.tools.outputs.fingerprint }}-
+      - name: Configure iPhoneOS runtime (no game files)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ccache -z
+          cmake -S . -B out/build/ios-runtime-poc -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DREXSDK_DIR="$PWD/thirdparty/shiftglue-sdk" \
+            -DPINYON_SHIFT_CPU_BASELINE=armv8-a \
+            -DPINYON_SHIFT_HOST_TESTS_ONLY=ON \
+            -DREXGLUE_USE_VULKAN=ON \
+            -DREXGLUE_ENABLE_TRACY=OFF \
+            2>&1 | tee ios-logs/configure.txt
+      - name: Compile ShiftGlue runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build out/build/ios-runtime-poc --target rexruntime --parallel 3 2>&1 | tee ios-logs/runtime.txt
+      - name: Compile FH1 graphics plugin
+        if: ${{ inputs.build_gpu }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build out/build/ios-runtime-poc --target rexgpu-fh1 --parallel 3 2>&1 | tee ios-logs/gpu.txt
+      - name: Cache statistics
+        if: ${{ always() && steps.tools.outcome == 'success' }}
+        run: ccache -s | tee ios-logs/ccache.txt
+      - name: Save compiler cache even after a failed build
+        if: ${{ always() && steps.tools.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ios-arm64-v1-${{ steps.tools.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-runtime-poc-logs
+          path: |
+            ios-logs/
+            out/build/ios-runtime-poc/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
