@@ -1,6 +1,13 @@
 name: iOS Runtime PoC
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-runtime-poc.yml'
+      - 'tools/ios/**'
+      - 'cmake/ios/**'
+      - 'thirdparty/shiftglue-sdk'
   workflow_dispatch:
     inputs:
       build_gpu:
@@ -56,6 +63,27 @@ jobs:
           key: ios-arm64-v1-${{ steps.tools.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ios-arm64-v1-${{ steps.tools.outputs.fingerprint }}-
+      - name: Adapt MoltenVK framework dependencies for iOS
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("thirdparty/shiftglue-sdk/thirdparty/moltenvk/Common/CMakeLists.txt")
+          s = p.read_text()
+          old = "find_library(APPKIT_LIBRARY AppKit REQUIRED)\nfind_library(IOKIT_LIBRARY IOKit REQUIRED)"
+          new = """if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+              find_library(UIKIT_LIBRARY UIKit REQUIRED)
+              set(MVK_PLATFORM_LIBRARIES ${UIKIT_LIBRARY})
+          else()
+              find_library(APPKIT_LIBRARY AppKit REQUIRED)
+              find_library(IOKIT_LIBRARY IOKit REQUIRED)
+              set(MVK_PLATFORM_LIBRARIES ${APPKIT_LIBRARY} ${IOKIT_LIBRARY})
+          endif()"""
+          old_links = "\t${APPKIT_LIBRARY}\n\t${IOKIT_LIBRARY}"
+          if s.count(old) != 1 or s.count(old_links) != 1:
+              raise SystemExit("MoltenVK patch context changed; inspect the pinned revision")
+          p.write_text(s.replace(old, new).replace(old_links, "\t${MVK_PLATFORM_LIBRARIES}"))
+          PY
       - name: Configure iPhoneOS runtime (no game files)
         shell: bash
         run: |
