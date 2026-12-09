@@ -1,0 +1,48 @@
+name: iOS ARM64 runtime
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ios-arm64.yml'
+      - 'tools/build-ios-runtime.sh'
+      - 'thirdparty/shiftglue-sdk'
+permissions:
+  contents: read
+concurrency:
+  group: ios-runtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios-runtime:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-ios
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build tools
+        run: |
+          brew install ninja ccache
+          cmake --version
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+      - uses: actions/cache@v4
+        with:
+          path: .ccache-ios
+          key: ios-arm64-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build-ios-runtime.sh') }}-${{ github.sha }}
+          restore-keys: |
+            ios-arm64-runtime-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cross-compile the original runtime and FH1 renderer
+        shell: bash
+        run: bash tools/build-ios-runtime.sh
+      - name: Upload compiler diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-runtime-logs
+          path: |
+            out/ios-runtime-logs/
+          if-no-files-found: warn
