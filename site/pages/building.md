@@ -83,3 +83,13 @@ The package holds a self-contained launcher and a source archive. It excludes th
 ## Contributing
 
 Read [CONTRIBUTING.md](https://github.com/arcanite24/pinyon-shift/blob/dev/CONTRIBUTING.md) first. Repository checks reject disc images, executables, generated translations, extracted assets and build products. Commit subjects follow Conventional Commits.
+
+## Experimental iPhone developer preview
+
+On this fork, the FH1 iOS developer preview workflow uses an Intel Mac to
+cross-compile an unsigned ARM64 IPA for iOS 17 or later. Changes to its app,
+workflow, Metal probe or file catalog on main trigger a GitHub prerelease.
+The app checks Metal indirect command buffer allocation and pipeline binding,
+then lets you check the file sizes and executable digest of a local USA MS-2505
+folder. The separate iOS ARM64 runtime workflow builds the SDK and renderer.
+The preview does not include that runtime or launch the game.
